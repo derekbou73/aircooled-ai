@@ -29,12 +29,12 @@ function toClaudeMessages(messages = []) {
   return out;
 }
 
+// maxTokens covers the model's thinking as well as the visible reply, so leave plenty of room.
 async function askClaude(system, messages, maxTokens) {
   const response = await anthropic.messages.create({
     model: MODEL,
     system,
     messages: toClaudeMessages(messages),
-    temperature: 0.2,
     max_tokens: maxTokens,
   });
   return response.content
@@ -86,7 +86,7 @@ app.use(express.json());
 app.post('/api/chat', async (req, res) => {
   const { messages } = req.body;
   try {
-    const reply = await askClaude(SYSTEM_PROMPT, messages, 1000);
+    const reply = await askClaude(SYSTEM_PROMPT, messages, 8000);
     res.json({ reply });
   } catch (error) {
     console.error('Claude API error:', error.status, error.message);
@@ -98,7 +98,7 @@ app.post('/api/summary', async (req, res) => {
   const { messages } = req.body;
   try {
     const summaryPrompt = `You are a veteran Porsche Gold-Meister technician. Summarize the following Porsche troubleshooting conversation for reference. Your summary should include:\n\n- Key details (model year, engine type, mileage, modifications, symptoms, etc.)\n- Step-by-step diagnostic process and reasoning\n- Recommendations, concerns, and specific advice\n- Any links or resources mentioned\n\nDo NOT include a full transcript. Write in clear, concise, professional English, suitable for a reference report. Format as a structured summary with headings and bullet points where appropriate.`;
-    const summary = await askClaude(summaryPrompt, messages, 800);
+    const summary = await askClaude(summaryPrompt, messages, 8000);
     res.json({ summary });
   } catch (error) {
     console.error('Claude API error (summary):', error.status, error.message);
