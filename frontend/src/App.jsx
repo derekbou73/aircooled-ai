@@ -12,8 +12,9 @@ const chatBg = '#f4f4f4'; // immersive solid background
 const pageBg = '#f4f4f4'; // solid background for immersive look
 const retroFont = 'Inter, Montserrat, Arial, sans-serif';
 
-// Where the backend runs. Set VITE_API_URL in frontend/.env when it isn't on this computer.
-const API_URL = (import.meta.env.VITE_API_URL || 'http://localhost:3001').replace(/\/$/, '');
+// Where the backend runs: the local Express server during `npm run dev`, and this site's own
+// /api functions once deployed. VITE_API_URL overrides both.
+const API_URL = (import.meta.env.VITE_API_URL || (import.meta.env.DEV ? 'http://localhost:3001' : '')).replace(/\/$/, '');
 
 const porscheQuotes = [
   {
@@ -90,7 +91,9 @@ function App() {
       console.error('Chat request failed:', err);
       setMessages((msgs) => [...msgs, {
         sender: 'bot',
-        text: `Sorry, I couldn't reach the server at ${API_URL}. Is the backend running?`,
+        text: import.meta.env.DEV
+          ? `Sorry, I couldn't reach the server at ${API_URL}. Is the backend running?`
+          : "Sorry, I couldn't reach the server. Please try again in a moment.",
       }]);
     }
   };
