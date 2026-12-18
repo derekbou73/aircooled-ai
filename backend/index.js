@@ -12,13 +12,33 @@ if (!process.env.ANTHROPIC_API_KEY) {
 const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
 const MODEL = process.env.CLAUDE_MODEL || 'claude-haiku-5-5';
 
+// The public site has no login, so cap what one request can send to Claude.
+const MAX_MESSAGES = 60;
+const MAX_USER_CHARS = 4000;
+const MAX_TOTAL_CHARS = 60000;
+
+// Returns a friendly message when the request should be refused, or null when it's fine.
+function findProblem(messages) {
+  if (!Array.isArray(messages) || !messages.some(m => m?.sender === 'user' && typeof m.text === 'string' && m.text.trim())) {
+    return 'Please type a question first.';
+  }
+  if (messages.some(m => m?.sender === 'user' && typeof m.text === 'string' && m.text.length > MAX_USER_CHARS)) {
+    return `That message is too long. Please keep each one under ${MAX_USER_CHARS} characters.`;
+  }
+  const total = messages.reduce((n, m) => n + (typeof m?.text === 'string' ? m.text.length : 0), 0);
+  if (messages.length > MAX_MESSAGES || total > MAX_TOTAL_CHARS) {
+    return 'This conversation has reached its length limit. Please refresh the page to start a new one.';
+  }
+  return null;
+}
+
 // Turn the frontend's [{sender, text}] list into Claude's message format.
 // Claude needs the first message to be from the user, so leading bot messages are dropped,
 // and back-to-back messages from the same side are merged.
 function toClaudeMessages(messages = []) {
   const out = [];
   for (const msg of messages) {
-    if (typeof msg.text !== 'string' || msg.text.trim() === '') continue;
+    if (typeof msg?.text !== 'string' || msg.text.trim() === '') continue;
     if (msg.sender !== 'user' && msg.sender !== 'bot') continue;
     const role = msg.sender === 'user' ? 'user' : 'assistant';
     if (out.length === 0 && role !== 'user') continue;
@@ -81,10 +101,12 @@ After each user response, review what information is still missing and continue 
 `;
 
 app.use(cors());
-app.use(express.json());
+app.use(express.json({ limit: '1mb' }));
 
 app.post('/api/chat', async (req, res) => {
-  const { messages } = req.body;
+  const messages = req.body?.messages;
+  const problem = findProblem(messages);
+  if (problem) return res.status(400).json({ reply: problem });
   try {
     const reply = await askClaude(SYSTEM_PROMPT, messages, 8000);
     res.json({ reply });
@@ -95,7 +117,9 @@ app.post('/api/chat', async (req, res) => {
 });
 
 app.post('/api/summary', async (req, res) => {
-  const { messages } = req.body;
+  const messages = req.body?.messages;
+  const problem = findProblem(messages);
+  if (problem) return res.status(400).json({ summary: problem });
   try {
     const summaryPrompt = `You are a veteran Porsche Gold-Meister technician. Summarize the following Porsche troubleshooting conversation for reference. Your summary should include:\n\n- Key details (model year, engine type, mileage, modifications, symptoms, etc.)\n- Step-by-step diagnostic process and reasoning\n- Recommendations, concerns, and specific advice\n- Any links or resources mentioned\n\nDo NOT include a full transcript. Write in clear, concise, professional English, suitable for a reference report. Format as a structured summary with headings and bullet points where appropriate.`;
     const summary = await askClaude(summaryPrompt, messages, 8000);
