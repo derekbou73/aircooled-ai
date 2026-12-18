@@ -1,11 +1,47 @@
 require('dotenv').config();
 const express = require('express');
 const cors = require('cors');
-const { OpenAI } = require('openai');
+const { Anthropic } = require('@anthropic-ai/sdk');
 const app = express();
-const PORT = 3001;
+const PORT = process.env.PORT || 3001;
 
-const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
+// Same setup as Rosie: key from ANTHROPIC_API_KEY, model overridable with CLAUDE_MODEL.
+if (!process.env.ANTHROPIC_API_KEY) {
+  console.error('Missing ANTHROPIC_API_KEY. Copy .env.example to .env and add your key.');
+}
+const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
+const MODEL = process.env.CLAUDE_MODEL || 'claude-haiku-5-5';
+
+// Turn the frontend's [{sender, text}] list into Claude's message format.
+// Claude needs the first message to be from the user, so leading bot messages are dropped,
+// and back-to-back messages from the same side are merged.
+function toClaudeMessages(messages = []) {
+  const out = [];
+  for (const msg of messages) {
+    if (typeof msg.text !== 'string' || msg.text.trim() === '') continue;
+    if (msg.sender !== 'user' && msg.sender !== 'bot') continue;
+    const role = msg.sender === 'user' ? 'user' : 'assistant';
+    if (out.length === 0 && role !== 'user') continue;
+    const last = out[out.length - 1];
+    if (last && last.role === role) last.content += '\n\n' + msg.text;
+    else out.push({ role, content: msg.text });
+  }
+  return out;
+}
+
+async function askClaude(system, messages, maxTokens) {
+  const response = await anthropic.messages.create({
+    model: MODEL,
+    system,
+    messages: toClaudeMessages(messages),
+    temperature: 0.2,
+    max_tokens: maxTokens,
+  });
+  return response.content
+    .filter(block => block.type === 'text')
+    .map(block => block.text)
+    .join('');
+}
 
 const SYSTEM_PROMPT = `Begin each conversation with a quote from Dr. Ferdinand Porsche, with proper attribution. Then proceed as follows:
 
@@ -50,26 +86,10 @@ app.use(express.json());
 app.post('/api/chat', async (req, res) => {
   const { messages } = req.body;
   try {
-    // Convert frontend messages to OpenAI format
-    const openaiMessages = [
-      { role: 'system', content: SYSTEM_PROMPT },
-      ...messages
-        .filter(msg => typeof msg.text === 'string' && msg.text.trim() !== '')
-        .map(msg => ({
-          role: msg.sender === 'user' ? 'user' : 'assistant',
-          content: msg.text
-        }))
-    ];
-    const completion = await openai.chat.completions.create({
-      model: 'gpt-4-1106-preview',
-      messages: openaiMessages,
-      temperature: 0.2,
-      max_tokens: 1000
-    });
-    const reply = completion.choices[0].message.content;
+    const reply = await askClaude(SYSTEM_PROMPT, messages, 1000);
     res.json({ reply });
   } catch (error) {
-    console.error('OpenAI API error:', error.response?.data || error.message);
+    console.error('Claude API error:', error.status, error.message);
     res.status(500).json({ reply: 'Sorry, there was an error processing your request.' });
   }
 });
@@ -78,25 +98,10 @@ app.post('/api/summary', async (req, res) => {
   const { messages } = req.body;
   try {
     const summaryPrompt = `You are a veteran Porsche Gold-Meister technician. Summarize the following Porsche troubleshooting conversation for reference. Your summary should include:\n\n- Key details (model year, engine type, mileage, modifications, symptoms, etc.)\n- Step-by-step diagnostic process and reasoning\n- Recommendations, concerns, and specific advice\n- Any links or resources mentioned\n\nDo NOT include a full transcript. Write in clear, concise, professional English, suitable for a reference report. Format as a structured summary with headings and bullet points where appropriate.`;
-    const openaiMessages = [
-      { role: 'system', content: summaryPrompt },
-      ...messages
-        .filter(msg => typeof msg.text === 'string' && msg.text.trim() !== '')
-        .map(msg => ({
-          role: msg.sender === 'user' ? 'user' : 'assistant',
-          content: msg.text
-        }))
-    ];
-    const completion = await openai.chat.completions.create({
-      model: 'gpt-4-1106-preview',
-      messages: openaiMessages,
-      temperature: 0.2,
-      max_tokens: 800
-    });
-    const summary = completion.choices[0].message.content;
+    const summary = await askClaude(summaryPrompt, messages, 800);
     res.json({ summary });
   } catch (error) {
-    console.error('OpenAI API error (summary):', error.response?.data, error.message, error.stack);
+    console.error('Claude API error (summary):', error.status, error.message);
     res.status(500).json({ summary: 'Sorry, there was an error generating the summary.' });
   }
 });

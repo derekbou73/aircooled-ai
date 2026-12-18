@@ -12,6 +12,9 @@ const chatBg = '#f4f4f4'; // immersive solid background
 const pageBg = '#f4f4f4'; // solid background for immersive look
 const retroFont = 'Inter, Montserrat, Arial, sans-serif';
 
+// Where the backend runs. Set VITE_API_URL in frontend/.env when it isn't on this computer.
+const API_URL = (import.meta.env.VITE_API_URL || 'http://localhost:3001').replace(/\/$/, '');
+
 const porscheQuotes = [
   {
     text: '“I couldn\'t find the sports car of my dreams, so I built it myself.”',
@@ -74,13 +77,22 @@ function App() {
     setMessages(newMessages);
     setInput('');
 
-    const res = await fetch('http://localhost:3001/api/chat', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ messages: newMessages }),
-    });
-    const data = await res.json();
-    setMessages((msgs) => [...msgs, { sender: 'bot', text: data.reply }]);
+    try {
+      const res = await fetch(`${API_URL}/api/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ messages: newMessages }),
+      });
+      const data = await res.json().catch(() => ({}));
+      const reply = data.reply || 'Sorry, there was an error processing your request.';
+      setMessages((msgs) => [...msgs, { sender: 'bot', text: reply }]);
+    } catch (err) {
+      console.error('Chat request failed:', err);
+      setMessages((msgs) => [...msgs, {
+        sender: 'bot',
+        text: `Sorry, I couldn't reach the server at ${API_URL}. Is the backend running?`,
+      }]);
+    }
   };
 
   const handleSummarize = async () => {
@@ -88,7 +100,7 @@ function App() {
     setSummaryError('');
     setShowSummary(true);
     try {
-      const res = await fetch('http://localhost:3001/api/summary', {
+      const res = await fetch(`${API_URL}/api/summary`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ messages }),
